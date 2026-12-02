@@ -1,13 +1,20 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from io import StringIO
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
 from flask import Flask
 
-from my_project.webhook import last_received_message, send_sms_response, webhook_bp
+from my_project.webhook import (
+    last_received_message,
+    process_incoming_message,
+    send_sms_response,
+    webhook_bp,
+)
 
 
 class SmsHandlerTests(unittest.TestCase):
@@ -17,6 +24,50 @@ class SmsHandlerTests(unittest.TestCase):
         self.client = app.test_client()
         last_received_message.clear()
         self.addCleanup(last_received_message.clear)
+
+    def test_concurrent_apps_use_their_own_openai_keys(self):
+        barrier = Barrier(2)
+
+        def completion(key):
+            barrier.wait(timeout=5)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=key()))]
+            )
+
+        class FakeClient:
+            def __init__(self, api_key):
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(
+                        create=lambda **kwargs: completion(lambda: api_key)
+                    )
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        def process_with_key(key):
+            app = Flask(key)
+            app.config["OPENAI_API_KEY"] = key
+            with app.app_context():
+                return process_incoming_message("Hello")
+
+        from my_project.webhook import openai
+
+        shared_chat = SimpleNamespace(
+            completions=SimpleNamespace(
+                create=lambda **kwargs: completion(lambda: openai.api_key)
+            )
+        )
+        with patch.object(openai, "api_key", None, create=True), patch.object(
+            openai, "chat", shared_chat, create=True
+        ), patch.object(openai, "OpenAI", FakeClient, create=True):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                replies = list(executor.map(process_with_key, ("key-one", "key-two")))
+
+        self.assertEqual(replies, ["key-one", "key-two"])
 
     def test_sender_number_is_normalized_before_replying(self):
         event = {
@@ -57,10 +108,11 @@ class SmsHandlerTests(unittest.TestCase):
         telnyx_response._content = b'{"data": {"id": "private delivery detail"}}'
         output = StringIO()
         with redirect_stdout(output), patch(
-            "my_project.webhook.openai.chat", create=True
-        ) as chat, patch(
+            "my_project.webhook.openai.OpenAI", create=True
+        ) as openai_client, patch(
             "my_project.webhook.requests.post", return_value=telnyx_response
         ) as post:
+            chat = openai_client.return_value.__enter__.return_value.chat
             chat.completions.create.return_value = completion
             response = self.client.post("/sms", json=event)
 
@@ -171,8 +223,11 @@ class SmsHandlerTests(unittest.TestCase):
                     choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
                 )
                 with patch(
-                    "my_project.webhook.openai.chat", create=True
-                ) as chat, patch("my_project.webhook.send_sms_response") as send:
+                    "my_project.webhook.openai.OpenAI", create=True
+                ) as openai_client, patch(
+                    "my_project.webhook.send_sms_response"
+                ) as send:
+                    chat = openai_client.return_value.__enter__.return_value.chat
                     chat.completions.create.return_value = completion
                     response = self.client.post("/sms", json=event)
 
@@ -193,9 +248,10 @@ class SmsHandlerTests(unittest.TestCase):
         completion = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=" Hi! \n"))]
         )
-        with patch("my_project.webhook.openai.chat", create=True) as chat, patch(
-            "my_project.webhook.send_sms_response"
-        ) as send:
+        with patch(
+            "my_project.webhook.openai.OpenAI", create=True
+        ) as openai_client, patch("my_project.webhook.send_sms_response") as send:
+            chat = openai_client.return_value.__enter__.return_value.chat
             chat.completions.create.return_value = completion
             response = self.client.post("/sms", json=event)
 

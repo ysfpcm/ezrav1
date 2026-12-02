@@ -131,15 +131,14 @@ def send_sms_response(phone_number, message):
 
 def process_incoming_message(incoming_msg):
     """Generate a response to the incoming message using OpenAI."""
-    openai.api_key = current_app.config.get("OPENAI_API_KEY")
-
-    response = openai.chat.completions.create(
-        model="gpt-4o",
-        messages=[
-            {"role": "system", "content": "You are a helpful assistant."},
-            {"role": "user", "content": incoming_msg},
-        ],
-    )
+    with openai.OpenAI(api_key=current_app.config.get("OPENAI_API_KEY")) as client:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {"role": "system", "content": "You are a helpful assistant."},
+                {"role": "user", "content": incoming_msg},
+            ],
+        )
 
     answer = response.choices[0].message.content
     if not isinstance(answer, str) or not answer.strip():
