@@ -132,6 +132,34 @@ class SmsHandlerTests(unittest.TestCase):
             with self.subTest(private_value=private_value):
                 self.assertNotIn(private_value, output.getvalue())
 
+    def test_upstream_errors_do_not_log_private_details(self):
+        event = {
+            "data": {
+                "event_type": "message.received",
+                "payload": {
+                    "text": "private incoming message",
+                    "from": {"phone_number": "+15551234567"},
+                },
+            }
+        }
+        for failing_operation in ("process_incoming_message", "send_sms_response"):
+            with self.subTest(failing_operation=failing_operation):
+                with patch(
+                    "my_project.webhook.process_incoming_message", return_value="Hi"
+                ), patch("my_project.webhook.send_sms_response"), patch(
+                    f"my_project.webhook.{failing_operation}",
+                    side_effect=RuntimeError("private upstream response"),
+                ), self.assertLogs(
+                    self.client.application.logger, level="ERROR"
+                ) as logs:
+                    response = self.client.post("/sms", json=event)
+
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json["message"], "Internal server error")
+                self.assertIn("Error processing SMS (RuntimeError)", logs.output[0])
+                self.assertIsNone(logs.records[0].exc_info)
+                self.assertNotIn("private upstream response", "\n".join(logs.output))
+
     def test_whitespace_only_sender_is_rejected(self):
         event = {
             "data": {

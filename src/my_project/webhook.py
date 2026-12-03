@@ -87,8 +87,8 @@ def sms_handler():
 
     except HTTPException as e:
         return jsonify({"status": "error", "message": e.description}), e.code
-    except Exception:
-        current_app.logger.exception("Error processing SMS")
+    except Exception as e:
+        current_app.logger.error("Error processing SMS (%s)", type(e).__name__)
         return jsonify({"status": "error", "message": "Internal server error"}), 500
 
 
