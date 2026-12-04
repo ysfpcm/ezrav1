@@ -4,7 +4,7 @@ import json
 import openai
 import requests
 from flask import Blueprint, current_app, jsonify, request
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import BadRequest, HTTPException
 
 # Define the blueprint
 webhook_bp = Blueprint("webhook", __name__)
@@ -28,7 +28,10 @@ def sms_handler():
 
     try:
         # Get the JSON payload from the webhook
-        data = request.get_json()
+        try:
+            data = request.get_json()
+        except RecursionError:
+            raise BadRequest() from None
 
         if not isinstance(data, dict) or not isinstance(data.get("data", {}), dict):
             return jsonify({"status": "error", "message": "Invalid event data"}), 400
