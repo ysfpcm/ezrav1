@@ -1,3 +1,4 @@
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
@@ -24,6 +25,56 @@ class SmsHandlerTests(unittest.TestCase):
         self.client = app.test_client()
         last_received_message.clear()
         self.addCleanup(last_received_message.clear)
+
+    def test_excessively_nested_json_is_rejected(self):
+        depth = sys.getrecursionlimit() * 20
+        body = b'{"data":' + b"[" * depth + b"0" + b"]" * depth + b"}"
+        with patch("my_project.webhook.process_incoming_message") as process, patch(
+            "my_project.webhook.send_sms_response"
+        ) as send:
+            response = self.client.post(
+                "/sms", data=body, content_type="application/json"
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json["status"], "error")
+        process.assert_not_called()
+        send.assert_not_called()
+
+    @unittest.skipUnless(
+        hasattr(sys, "get_int_max_str_digits") and sys.get_int_max_str_digits() > 0,
+        "Python integer conversion limit is not enabled",
+    )
+    def test_json_with_oversized_integer_is_rejected(self):
+        digits = b"9" * (sys.get_int_max_str_digits() + 1)
+        body = b'{"data":' + digits + b"}"
+        with patch("my_project.webhook.process_incoming_message") as process, patch(
+            "my_project.webhook.send_sms_response"
+        ) as send:
+            response = self.client.post(
+                "/sms", data=body, content_type="application/json"
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json["status"], "error")
+        process.assert_not_called()
+        send.assert_not_called()
+
+    def test_downstream_recursion_error_remains_a_server_error(self):
+        event = {
+            "data": {
+                "event_type": "message.received",
+                "payload": {"text": "Hello", "from": {"phone_number": "+15551234567"}},
+            }
+        }
+        with patch(
+            "my_project.webhook.process_incoming_message", side_effect=RecursionError
+        ), patch("my_project.webhook.send_sms_response") as send:
+            response = self.client.post("/sms", json=event)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json["message"], "Internal server error")
+        send.assert_not_called()
 
     def test_concurrent_apps_use_their_own_openai_keys(self):
         barrier = Barrier(2)
