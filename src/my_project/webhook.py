@@ -124,7 +124,7 @@ def send_sms_response(phone_number, message):
         )
     try:
         response_data = response.json()
-    except requests.exceptions.JSONDecodeError:
+    except (ValueError, RecursionError):
         response_data = None
 
     print("✅ SMS sent successfully")
