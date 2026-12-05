@@ -400,6 +400,37 @@ class SmsHandlerTests(unittest.TestCase):
                 self.assertEqual(response.json["status"], "success")
                 post.assert_called_once()
 
+    def test_telnyx_success_with_unparseable_json_is_reported_as_success(self):
+        event = {
+            "data": {
+                "event_type": "message.received",
+                "payload": {
+                    "text": "Hello",
+                    "from": {"phone_number": "+15551234567"},
+                },
+            }
+        }
+        depth = sys.getrecursionlimit() * 20
+        bodies = [b"[" * depth + b"0" + b"]" * depth]
+        if hasattr(sys, "get_int_max_str_digits") and sys.get_int_max_str_digits() > 0:
+            bodies.append(b"9" * (sys.get_int_max_str_digits() + 1))
+
+        for body in bodies:
+            with self.subTest(body_length=len(body)):
+                telnyx_response = requests.Response()
+                telnyx_response.status_code = 202
+                telnyx_response._content = body
+                with patch(
+                    "my_project.webhook.process_incoming_message", return_value="Hi"
+                ), patch(
+                    "my_project.webhook.requests.post", return_value=telnyx_response
+                ) as post:
+                    response = self.client.post("/sms", json=event)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json["status"], "success")
+                post.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
