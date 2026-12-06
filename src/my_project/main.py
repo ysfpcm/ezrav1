@@ -10,6 +10,7 @@ load_dotenv()
 
 def create_app():
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 
     # Configure API keys
     app.config["OPENAI_API_KEY"] = os.getenv("OPENAI_API_KEY")
