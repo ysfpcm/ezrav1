@@ -14,3 +14,6 @@ instance on a different port, for example:
 ```sh
 PORT=5002 my-project
 ```
+
+JSON requests to `/sms` are limited to 1 MiB; larger requests receive HTTP 413
+without generating or sending a reply.

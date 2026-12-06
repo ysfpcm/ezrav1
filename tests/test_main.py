@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from flask import Flask
 
-from my_project.main import run_app
+from my_project.main import create_app, run_app
 
 
 class RunAppTests(unittest.TestCase):
@@ -39,6 +39,36 @@ class RunAppTests(unittest.TestCase):
         self.assertFalse(app.debug)
         self.assertFalse(serve.call_args.kwargs["use_debugger"])
         self.assertFalse(serve.call_args.kwargs["use_reloader"])
+
+
+class RequestSizeTests(unittest.TestCase):
+    def setUp(self):
+        self.client = create_app().test_client()
+
+    def test_request_at_size_limit_is_accepted(self):
+        body = b'{"data":{"event_type":"message.sent"}}'
+        body += b" " * (1024 * 1024 - len(body))
+
+        response = self.client.post("/sms", data=body, content_type="application/json")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["status"], "ignored")
+
+    def test_oversized_request_is_rejected_before_processing(self):
+        prefix = b'{"data":{"event_type":"message.received","payload":{"text":"'
+        suffix = b'","from":{"phone_number":"+15551234567"}}}}'
+        body = prefix + b"a" * (1024 * 1024 + 1 - len(prefix) - len(suffix)) + suffix
+        with patch("my_project.webhook.process_incoming_message") as process, patch(
+            "my_project.webhook.send_sms_response"
+        ) as send:
+            response = self.client.post(
+                "/sms", data=body, content_type="application/json"
+            )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json["status"], "error")
+        process.assert_not_called()
+        send.assert_not_called()
 
 
 if __name__ == "__main__":
